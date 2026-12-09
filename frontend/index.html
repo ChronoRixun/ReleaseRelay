@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReleaseRelay — GitHub Releases to Telegram Mirror</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Dispatch Bar -->
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <div class="brand-glyph" aria-hidden="true">
+          <span class="g-node"></span>
+          <span class="g-line"></span>
+          <span class="g-node g-node--end"></span>
+        </div>
+        <div class="brand-copy">
+          <span class="brand-name">RELEASERELAY</span>
+          <span class="brand-tag">GitHub Releases &rarr; Telegram MTProto Mirror</span>
+        </div>
+      </div>
+
+      <div class="bar-pills">
+        <button id="btnToggleWatcher" class="pill pill--btn pill--muted" type="button" title="Toggle automatic background polling">
+          <span id="watcherDot" class="dot"></span>
+          <span id="watcherLabel">Watcher Paused</span>
+        </button>
+        <button id="btnPollNow" class="btn btn--ghost btn--sm" type="button">Poll Now</button>
+
+        <div id="ghRatePill" class="pill" title="GitHub API rate limit (304 ETag polls cost 0)">
+          <span class="mono-dim">GH</span>
+          <span id="ghRateText" class="mono">—</span>
+        </div>
+
+        <button id="btnAccountPill" class="pill pill--btn" type="button" title="Configure Telegram account or bot">
+          <span id="tgDot" class="dot"></span>
+          <span id="tgPillText">Telegram Not Connected</span>
+        </button>
+
+        <div id="floodPill" class="pill pill--danger hidden">
+          <span class="pulse-dot"></span>
+          <span id="floodText" class="mono">FLOOD 0s</span>
+        </div>
+      </div>
+
+      <div class="bar-actions">
+        <button id="btnAddRepo" class="btn btn--primary" type="button">+ Watch Repo</button>
+        <button id="btnOpenSettings" class="btn btn--ghost" type="button">Settings &amp; Auth</button>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left Column: Watched Repositories -->
+      <aside class="repos-pane">
+        <div class="pane-head">
+          <div>
+            <h2>Watched Repositories</h2>
+            <span id="defaultChannelCaption" class="mono-dim">Default channel: Saved Messages</span>
+          </div>
+          <span id="repoCountBadge" class="badge badge--neutral">0 repos</span>
+        </div>
+
+        <div id="repoList" class="repo-list">
+          <div class="empty-box">
+            <p>No GitHub repositories watched yet.</p>
+            <p class="muted small">Add any public or private <code>owner/repo</code>, set include/exclude asset globs, and mirror stable or beta releases directly into Telegram.</p>
+            <button id="btnEmptyAddRepo" class="btn btn--primary btn--sm" type="button">+ Watch First Repo</button>
+          </div>
+        </div>
+
+        <div class="pane-foot">
+          <span id="wsDot" class="dot dot--warn"></span>
+          <span id="wsLabel" class="mono-dim">Connecting telemetry…</span>
+        </div>
+      </aside>
+
+      <!-- Right Column: Pipeline Telemetry + History / Explorer -->
+      <section class="main-pane">
+        <!-- Live Transfer Telemetry Strip -->
+        <div class="telemetry-strip">
+          <div class="kpi-row">
+            <div class="kpi-card">
+              <span class="kpi-label">DOWNLOAD</span>
+              <div class="kpi-val"><span id="kpiDl" class="kpi-num">0.0</span><span class="kpi-unit">MB/s</span></div>
+            </div>
+            <div class="kpi-card kpi-card--accent">
+              <span class="kpi-label">MTPROTO UPLOAD</span>
+              <div class="kpi-val"><span id="kpiUl" class="kpi-num">0.0</span><span class="kpi-unit">MB/s</span></div>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">SOCKETS</span>
+              <div class="kpi-val"><span id="kpiSockets" class="kpi-num-sm">0</span></div>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">QUEUE</span>
+              <div class="kpi-val"><span id="kpiQueue" class="kpi-num-sm">0</span></div>
+            </div>
+          </div>
+
+          <div id="activeTransferCard" class="active-transfer active-transfer--idle">
+            <span class="mono-dim">Pipeline idle — waiting for new GitHub releases or a manual mirror trigger.</span>
+          </div>
+        </div>
+
+        <!-- Tabs: Mirror History vs Live Release Explorer -->
+        <div class="deck-tabs">
+          <button id="tabRuns" class="deck-tab active" type="button">Mirror Feed <span id="runsCountPill" class="tab-count">0</span></button>
+          <button id="tabExplorer" class="deck-tab" type="button">Release Explorer <span id="explorerRepoLabel" class="tab-sub"></span></button>
+        </div>
+
+        <div class="deck-body">
+          <div id="runsView" class="feed-list"></div>
+          <div id="explorerView" class="explorer-wrap hidden">
+            <div class="empty-box">
+              <p>Select <strong>Releases</strong> on any watched repository to browse its live GitHub releases, check glob filter matches, and backfill or dry-run mirror any tag.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compact Event Log -->
+        <div class="log-dock">
+          <div class="pane-head pane-head--compact">
+            <h3>Relay Event Log</h3>
+            <span id="logCount" class="mono-dim">0 entries</span>
+          </div>
+          <div id="eventLog" class="event-log"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Drawer: Add / Edit Watched Repo -->
+  <div id="repoOverlay" class="overlay hidden" aria-hidden="true">
+    <div class="drawer drawer--wide" role="dialog" aria-labelledby="repoDrawerTitle">
+      <div class="drawer-head">
+        <div>
+          <h2 id="repoDrawerTitle">Watch GitHub Repository</h2>
+          <p class="muted small">Inspect live releases and test include/exclude asset globs before saving.</p>
+        </div>
+        <button class="icon-btn" data-close="repoOverlay" type="button">&times;</button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="field">
+          <label for="repoSlug">GitHub Repository (<code>owner/repo</code> or URL)</label>
+          <div class="input-row">
+            <input id="repoSlug" type="text" class="mono" placeholder="ChronoRixun/show26-pc" />
+            <button id="btnInspectRepo" class="btn btn--secondary" type="button">Inspect Latest</button>
+          </div>
+        </div>
+
+        <!-- Release Types -->
+        <div class="sub-card">
+          <div class="sub-title">Release Channels &amp; Integrity</div>
+          <div class="check-grid">
+            <label class="check-row"><input id="repoWatchStable" type="checkbox" checked /><span>Mirror <strong>Stable Releases</strong></span></label>
+            <label class="check-row"><input id="repoWatchPre" type="checkbox" checked /><span>Mirror <strong>Pre-releases (Betas)</strong></span></label>
+            <label class="check-row"><input id="repoVerifySha" type="checkbox" checked /><span>Verify downloads against <code>SHA256SUMS.txt</code> if present</span></label>
+            <label class="check-row"><input id="repoPostNotes" type="checkbox" checked /><span>Post release notes header card before files</span></label>
+          </div>
+        </div>
+
+        <!-- Asset Glob Filters + Live Preview -->
+        <div class="sub-card">
+          <div class="sub-title">Asset Filtering (Glob Patterns)</div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="repoIncludeGlobs">Include Patterns (blank = all assets)</label>
+              <input id="repoIncludeGlobs" type="text" class="mono" placeholder="e.g. show26-pc-*.zip or *.zip" />
+              <span class="hint">Comma-separated wildcards (<code>*</code>, <code>?</code>)</span>
+            </div>
+            <div class="field">
+              <label for="repoExcludeGlobs">Exclude Patterns (optional)</label>
+              <input id="repoExcludeGlobs" type="text" class="mono" placeholder="e.g. *-source-*.zip, *.json" />
+              <span class="hint">Applied after include patterns</span>
+            </div>
+          </div>
+
+          <div id="repoPreviewBox" class="preview-box hidden mt-sm"></div>
+        </div>
+
+        <!-- Optional Channel / Topic Overrides -->
+        <div class="sub-card">
+          <div class="sub-title">Destination Routing (Optional Overrides)</div>
+          <p class="muted small">Leave blank to use your Global Default Channel from Settings.</p>
+          <div class="form-grid mt-xs">
+            <div class="field">
+              <label for="repoTargetChannel">Target Channel Override</label>
+              <input id="repoTargetChannel" type="text" class="mono" placeholder="Default channel (or @channel / -100...)" />
+            </div>
+            <div class="field">
+              <label for="repoPreChannel">Pre-release Channel Override</label>
+              <input id="repoPreChannel" type="text" class="mono" placeholder="Same as target (optional beta channel)" />
+            </div>
+            <div class="field">
+              <label for="repoTopicId">Forum Topic Thread ID (optional)</label>
+              <input id="repoTopicId" type="number" class="mono" placeholder="Leave blank unless using Supergroup Topics" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Initial Behavior (Create mode only) -->
+        <div id="initialActionBox" class="sub-card">
+          <div class="sub-title">On First Add</div>
+          <div class="radio-stack">
+            <label class="check-row">
+              <input type="radio" name="initialAction" value="seed_only" checked />
+              <span><strong>Start watching from now</strong> — mark existing releases as seen so your channel isn't spammed with old versions</span>
+            </label>
+            <label class="check-row">
+              <input type="radio" name="initialAction" value="mirror_latest" />
+              <span><strong>Mirror latest release immediately</strong> — post the newest eligible release right away, mark older ones as seen</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="repoDrawerErr" class="alert alert--error hidden"></div>
+      </div>
+
+      <div class="drawer-foot">
+        <button class="btn btn--ghost" data-close="repoOverlay" type="button">Cancel</button>
+        <button id="btnSaveRepo" class="btn btn--primary" type="button">Save Watched Repo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Drawer: Settings & Telegram Auth -->
+  <div id="settingsOverlay" class="overlay hidden" aria-hidden="true">
+    <div class="drawer drawer--wide" role="dialog" aria-labelledby="settingsTitle">
+      <div class="drawer-head">
+        <div>
+          <h2 id="settingsTitle">Settings &amp; Telegram Auth</h2>
+          <p class="muted small">Configure User or Bot MTProto session, default Telegram channel, GitHub token, and poller.</p>
+        </div>
+        <button class="icon-btn" data-close="settingsOverlay" type="button">&times;</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Telegram Credentials -->
+        <div class="sub-card">
+          <div class="sub-title">1. Telegram MTProto API Credentials</div>
+          <p class="muted small">
+            Required for both User and Bot MTProto sessions (bypasses the 50 MB Bot API limit and enables up to 2 GB / 4 GB uploads). Create yours at
+            <a href="https://my.telegram.org/apps" target="_blank" rel="noopener">my.telegram.org/apps</a>.
+          </p>
+          <div class="form-grid mt-xs">
+            <div class="field">
+              <label for="cfgApiId">API ID</label>
+              <input id="cfgApiId" type="number" class="mono" placeholder="12345678" />
+            </div>
+            <div class="field">
+              <label for="cfgApiHash">API Hash</label>
+              <input id="cfgApiHash" type="password" class="mono" placeholder="32-char hex hash" />
+            </div>
+          </div>
+          <div class="mt-xs">
+            <button id="btnSaveApiCreds" class="btn btn--secondary btn--sm" type="button">Save API Credentials</button>
+          </div>
+        </div>
+
+        <!-- Auth Mode Switch: User vs Bot -->
+        <div class="sub-card">
+          <div class="sub-title">2. Telegram Session Identity</div>
+
+          <div id="signedInBanner" class="signed-card hidden">
+            <div>
+              <strong id="signedIdentity"></strong>
+              <div id="signedMeta" class="mono-dim"></div>
+            </div>
+            <button id="btnLogout" class="btn btn--danger btn--sm" type="button">Sign Out</button>
+          </div>
+
+          <div id="authFormsWrap">
+            <div class="auth-tabs">
+              <button type="button" class="auth-tab active" data-auth-tab="user">
+                <strong>Personal User Account</strong>
+                <span>Phone + OTP/2FA &middot; 2 GB Free / 4 GB Premium &middot; Channel picker</span>
+              </button>
+              <button type="button" class="auth-tab" data-auth-tab="bot">
+                <strong>Telegram Bot (MTProto)</strong>
+                <span>@BotFather token &middot; 2 GB limit &middot; Revocable &amp; headless-friendly</span>
+              </button>
+            </div>
+
+            <!-- User Auth Panel -->
+            <div id="userAuthPanel" class="mt-sm">
+              <div class="field">
+                <label for="authPhone">Phone Number (with country code)</label>
+                <div class="input-row">
+                  <input id="authPhone" type="text" class="mono" placeholder="+12285551234" />
+                  <button id="btnSendOtp" class="btn btn--primary btn--sm" type="button">Send Code</button>
+                </div>
+              </div>
+              <div id="otpStepBox" class="form-grid mt-xs hidden">
+                <div class="field">
+                  <label for="authOtp">Telegram Login Code</label>
+                  <input id="authOtp" type="text" class="mono" placeholder="12345" />
+                </div>
+                <div class="field">
+                  <label for="auth2fa">2FA Password (if enabled)</label>
+                  <input id="auth2fa" type="password" placeholder="Optional unless prompted" />
+                </div>
+                <div class="field field--full">
+                  <button id="btnVerifyOtp" class="btn btn--primary btn--sm" type="button">Complete Sign-In</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bot Auth Panel -->
+            <div id="botAuthPanel" class="mt-sm hidden">
+              <div class="field">
+                <label for="authBotToken">Bot Token from @BotFather</label>
+                <div class="input-row">
+                  <input id="authBotToken" type="password" class="mono" placeholder="123456789:AAH..." />
+                  <button id="btnConnectBot" class="btn btn--primary btn--sm" type="button">Connect Bot</button>
+                </div>
+                <span class="hint">Add the bot as an Admin (with Post Messages permission) in your target channel.</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="authMsg" class="alert hidden mt-xs"></div>
+        </div>
+
+        <!-- Default Channel & GitHub / Poller -->
+        <div class="sub-card">
+          <div class="sub-title">3. Default Target Channel, GitHub &amp; Poller</div>
+          <div class="form-grid">
+            <div class="field field--full">
+              <label for="cfgDefaultChannelSelect">Pick Channel (User mode)</label>
+              <div class="input-row">
+                <select id="cfgDefaultChannelSelect">
+                  <option value="me">Saved Messages (me)</option>
+                </select>
+                <button id="btnRefreshChannels" class="btn btn--ghost btn--sm" type="button">Refresh</button>
+              </div>
+            </div>
+
+            <div class="field field--full">
+              <label for="cfgDefaultChannelId">Default Target Channel ID or @username (User or Bot mode)</label>
+              <div class="input-row">
+                <input id="cfgDefaultChannelId" type="text" class="mono" placeholder="@my_releases_channel or -1001234567890" />
+                <button id="btnVerifyChannel" class="btn btn--secondary btn--sm" type="button">Verify Access</button>
+              </div>
+            </div>
+
+            <div class="field field--full">
+              <label for="cfgGithubToken">GitHub Personal Access Token (Optional)</label>
+              <input id="cfgGithubToken" type="password" class="mono" placeholder="Raises API limit 60/hr -> 5,000/hr & unlocks private repos" />
+            </div>
+
+            <div class="field">
+              <label for="cfgPollInterval">Poll Interval (seconds)</label>
+              <input id="cfgPollInterval" type="number" min="30" max="86400" value="300" class="mono" />
+            </div>
+            <div class="field">
+              <label for="cfgUploadWorkers">MTProto Upload Sockets</label>
+              <input id="cfgUploadWorkers" type="number" min="1" max="16" value="8" class="mono" />
+            </div>
+            <div class="field">
+              <label for="cfgPostCooldown">Delay Between Assets (s)</label>
+              <input id="cfgPostCooldown" type="number" min="0.5" max="30" step="0.5" value="2.5" class="mono" />
+            </div>
+            <div class="field">
+              <label for="cfgMaxNotes">Max Release Notes Chars</label>
+              <input id="cfgMaxNotes" type="number" min="200" max="3800" value="2800" class="mono" />
+            </div>
+          </div>
+
+          <label class="check-row mt-xs">
+            <input id="cfgKeepDownloads" type="checkbox" />
+            <span>Keep downloaded release archives on disk after Telegram upload finishes</span>
+          </label>
+
+          <div class="mt-sm">
+            <button id="btnSaveSettings" class="btn btn--primary btn--sm" type="button">Save Configuration</button>
+          </div>
+          <div id="settingsMsg" class="alert hidden mt-xs"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
