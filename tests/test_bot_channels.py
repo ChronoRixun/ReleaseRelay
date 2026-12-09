@@ -131,3 +131,32 @@ def test_resolve_target_rejects_channel_without_post_rights():
             await tg.resolve_target("https://t.me/c/1234567891/1")
 
     asyncio.run(_run())
+
+
+def test_upload_connections_closed_after_each_file():
+    async def _run():
+        tg = TelegramRelay()
+        closed = []
+
+        class Pool:
+            async def close(self):
+                closed.append(True)
+
+        async def ok(*a, **k):
+            return 42
+
+        async def boom(*a, **k):
+            raise ConnectionError("dropped")
+
+        tg._pool = Pool()  # type: ignore[assignment]
+        tg._upload_and_send_file = ok  # type: ignore[method-assign]
+        assert await tg.upload_and_send_file(None, None, "") == 42
+        assert closed == [True] and tg._pool is None
+
+        tg._pool = Pool()  # type: ignore[assignment]
+        tg._upload_and_send_file = boom  # type: ignore[method-assign]
+        with pytest.raises(ConnectionError):
+            await tg.upload_and_send_file(None, None, "")
+        assert closed == [True, True] and tg._pool is None
+
+    asyncio.run(_run())

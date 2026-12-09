@@ -594,7 +594,20 @@ class TelegramRelay:
             self._pool.max_sockets = cap
         return self._pool
 
-    async def upload_and_send_file(
+    async def upload_and_send_file(self, *args: Any, **kwargs: Any) -> int:
+        """
+        Multi-socket upload + send_file with expired-handle recovery and FloodWait shield.
+
+        The extra upload connections get no keep-alive pings (Telethon only pings its main
+        connection), so Telegram drops them once idle and Telethon keeps reconnecting them
+        ("Server closed the connection" in the console). Close them after every file.
+        """
+        try:
+            return await self._upload_and_send_file(*args, **kwargs)
+        finally:
+            await self._close_pool()
+
+    async def _upload_and_send_file(
         self,
         target_entity: Any,
         file_path: Path,
@@ -605,7 +618,6 @@ class TelegramRelay:
         on_flood: Callable[[int, bool, bool], Awaitable[None]] | None = None,
         cancel_event: asyncio.Event | None = None,
     ) -> int:
-        """Multi-socket upload + send_file with expired-handle recovery and FloodWait shield."""
         assert self.client is not None
         file_size = file_path.stat().st_size
         if file_size > self.max_file_bytes:
