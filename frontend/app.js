@@ -642,11 +642,16 @@
       const res = await api("GET", `/api/channels?refresh=${refresh ? "true" : "false"}`);
       const sel = $("cfgDefaultChannelSelect");
       const list = res.channels || [];
+      $("channelPickHint").textContent = res.is_bot
+        ? "Bot mode: add the bot to your channel as an admin, post anything in the channel, then click Refresh. Or paste the channel's ID or a post link below."
+        : "";
       if (!list.length) {
-        sel.innerHTML = `<option value="">${res.is_bot ? "Bot mode: type @channel or -100... ID below" : "Sign in as User to load channel list"}</option>`;
+        sel.innerHTML = `<option value="">${
+          res.is_bot ? "No channels yet: make the bot an admin of one, then Refresh" : "Connect the bot or a user account above first"
+        }</option>`;
         return;
       }
-      sel.innerHTML = list
+      sel.innerHTML = (res.is_bot ? `<option value="">Choose a channel…</option>` : "") + list
         .map((c) => `<option value="${esc(c.id)}" data-title="${esc(c.title)}">${esc(c.title)}${c.username ? " (@" + esc(c.username) + ")" : ""}</option>`)
         .join("");
       const cur = $("cfgDefaultChannelId").value;
@@ -747,6 +752,8 @@
         });
         renderAuthBox(st);
         showAlert("authMsg", "Bot connected over MTProto (2 GB file limit active).", true);
+        if ($("cfgDefaultChannelId").value.trim() === "me") $("cfgDefaultChannelId").value = "";
+        loadChannelsDropdown(true);
       } catch (err) {
         showAlert("authMsg", err.message, false);
       }
@@ -756,12 +763,16 @@
       const st = await api("POST", "/api/auth/logout");
       renderAuthBox(st);
       showAlert("authMsg", "Signed out.", true);
+      loadChannelsDropdown(true);
     };
 
     $("btnRefreshChannels").onclick = () => loadChannelsDropdown(true);
     $("cfgDefaultChannelSelect").onchange = () => {
       const sel = $("cfgDefaultChannelSelect");
-      if (sel.value) $("cfgDefaultChannelId").value = sel.value;
+      if (sel.value) {
+        $("cfgDefaultChannelId").value = sel.value;
+        delete $("cfgDefaultChannelId").dataset.title;
+      }
     };
 
     $("btnVerifyChannel").onclick = async () => {
@@ -769,7 +780,9 @@
       if (!target) return showAlert("settingsMsg", "Enter a channel @username or -100... ID.", false);
       try {
         const res = await api("POST", "/api/channels/verify", { target });
-        showAlert("settingsMsg", `Verified channel: "${res.title}" (ID: ${res.resolved_id})`, true);
+        $("cfgDefaultChannelId").value = res.resolved_id;
+        $("cfgDefaultChannelId").dataset.title = res.title;
+        showAlert("settingsMsg", `Verified: "${res.title}" (ID ${res.resolved_id}). Click Save to use it.`, true);
       } catch (err) {
         showAlert("settingsMsg", err.message, false);
       }
@@ -779,7 +792,9 @@
       const sel = $("cfgDefaultChannelSelect");
       const chId = $("cfgDefaultChannelId").value.trim() || "me";
       const matchedOpt = [...sel.options].find((o) => o.value === chId);
-      const chTitle = matchedOpt ? matchedOpt.dataset.title || matchedOpt.textContent : chId;
+      const chTitle = matchedOpt
+        ? matchedOpt.dataset.title || matchedOpt.textContent
+        : $("cfgDefaultChannelId").dataset.title || chId;
 
       const payload = {
         default_channel_id: chId,

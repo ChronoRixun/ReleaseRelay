@@ -22,7 +22,9 @@ from .models import (
     UserAuthStartRequest,
     UserAuthVerifyRequest,
 )
-from .mtproto import TelegramRelay
+from telethon.utils import get_peer_id
+
+from .mtproto import TelegramRelay, normalize_target
 from .pipeline import ReleasePipeline, format_release_header_html
 
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -182,8 +184,9 @@ async def verify_channel(payload: dict[str, str]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Channel @username or -100... ID is required")
     try:
         ent, title = await tg.resolve_target(target)
-        ent_id = "me" if ent == "me" else str(getattr(ent, "id", target))
-        return {"ok": True, "target": target, "resolved_id": ent_id, "title": title}
+        # Full ID (-100... for channels) so it can be stored and resolved again later
+        ent_id = "me" if ent == "me" else str(get_peer_id(ent))
+        return {"ok": True, "target": normalize_target(target), "resolved_id": ent_id, "title": title}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

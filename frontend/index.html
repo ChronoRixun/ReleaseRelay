@@ -333,19 +333,20 @@
           <div class="sub-title">3. Default Target Channel, GitHub &amp; Poller</div>
           <div class="form-grid">
             <div class="field field--full">
-              <label for="cfgDefaultChannelSelect">Pick Channel (User mode)</label>
+              <label for="cfgDefaultChannelSelect">Pick Channel</label>
               <div class="input-row">
                 <select id="cfgDefaultChannelSelect">
                   <option value="me">Saved Messages (me)</option>
                 </select>
                 <button id="btnRefreshChannels" class="btn btn--ghost btn--sm" type="button">Refresh</button>
               </div>
+              <p id="channelPickHint" class="muted small"></p>
             </div>
 
             <div class="field field--full">
-              <label for="cfgDefaultChannelId">Default Target Channel ID or @username (User or Bot mode)</label>
+              <label for="cfgDefaultChannelId">Default Target Channel: @username, -100... ID, or a post link</label>
               <div class="input-row">
-                <input id="cfgDefaultChannelId" type="text" class="mono" placeholder="@my_releases_channel or -1001234567890" />
+                <input id="cfgDefaultChannelId" type="text" class="mono" placeholder="@my_channel, -1001234567890, or https://t.me/c/1234567890/5" />
                 <button id="btnVerifyChannel" class="btn btn--secondary btn--sm" type="button">Verify Access</button>
               </div>
             </div>

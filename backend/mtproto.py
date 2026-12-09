@@ -8,7 +8,9 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from telethon import TelegramClient, errors, functions
+import re
+
+from telethon import TelegramClient, errors, events, functions, types, utils
 from telethon.crypto import aes as tg_aes
 from telethon.network import MTProtoSender
 from telethon.tl.alltlobjects import LAYER
@@ -51,6 +53,36 @@ EXPIRED_UPLOAD_ERRORS: tuple[type[BaseException], ...] = tuple(
     )
     if cls is not None
 )
+
+
+_TME_PRIVATE_RE = re.compile(r"^(?:https?://)?(?:www\.)?t\.me/c/(\d+)(?:/\d+)*/?(?:\?.*)?$", re.IGNORECASE)
+_TME_PUBLIC_RE = re.compile(r"^(?:https?://)?(?:www\.)?t\.me/([A-Za-z0-9_]{4,})(?:/\d+)?/?(?:\?.*)?$", re.IGNORECASE)
+
+
+def normalize_target(raw: str) -> str:
+    """
+    Accept a channel as 'me', @username, -100... ID, or a t.me link copied from Telegram
+    (t.me/c/1234567890/5 for private channels, t.me/name for public ones).
+    """
+    t = raw.strip()
+    m = _TME_PRIVATE_RE.match(t)
+    if m:
+        return f"-100{m.group(1)}"
+    m = _TME_PUBLIC_RE.match(t)
+    if m and m.group(1).lower() not in ("c", "joinchat", "addlist", "share"):
+        return f"@{m.group(1)}"
+    return t
+
+
+def _can_post(ent: Any) -> bool:
+    if not isinstance(ent, Channel):
+        return isinstance(ent, Chat)
+    rights = getattr(ent, "admin_rights", None)
+    return bool(
+        getattr(ent, "creator", False)
+        or (rights and getattr(rights, "post_messages", False))
+        or (getattr(ent, "megagroup", False) and not getattr(ent, "left", False))
+    )
 
 
 class SharedFloodGate:
@@ -212,6 +244,7 @@ class TelegramRelay:
         self._pending_code_hash: str | None = None
         self._awaiting_2fa: bool = False
         self._channels_cache: list[dict[str, Any]] = []
+        self._bot_handler_client: TelegramClient | None = None
         self._lock = asyncio.Lock()
         self.flood_gate = SharedFloodGate()
 
@@ -327,7 +360,75 @@ class TelegramRelay:
             await client.start(bot_token=clean_token)
             self._me = await client.get_me()
             self._channels_cache = []
+            self._watch_bot_channels(client)
             return self.status()
+
+    # ---------- Bot channel discovery ----------
+    # Bots can't list their chats, but Telegram sends them an update when they are made an
+    # admin of a channel (and for every post in it). Remember those channels for the picker.
+
+    def _watch_bot_channels(self, client: TelegramClient) -> None:
+        if self._bot_handler_client is client:
+            return
+        client.add_event_handler(self._on_bot_update, events.Raw)
+        self._bot_handler_client = client
+
+    def _bot_known_channels(self) -> list[dict[str, Any]]:
+        known = load_config().get("bot_known_channels") or {}
+        if not self._me or known.get("bot_id") != self._me.id:
+            return []
+        return list(known.get("channels") or [])
+
+    def _save_bot_known_channels(self, channels: list[dict[str, Any]]) -> None:
+        if self._me is not None:
+            save_config({"bot_known_channels": {"bot_id": self._me.id, "channels": channels}})
+
+    async def _on_bot_update(self, update: Any) -> None:
+        try:
+            if not self.is_bot or self.client is None:
+                return
+            channel_id: int | None = None
+            removed = False
+            is_post = False
+            if isinstance(update, types.UpdateChannelParticipant):
+                if update.user_id != self._me.id:
+                    return
+                channel_id = update.channel_id
+                np = update.new_participant
+                removed = np is None or isinstance(
+                    np, (types.ChannelParticipantLeft, types.ChannelParticipantBanned)
+                )
+            elif isinstance(update, types.UpdateChannel):
+                channel_id = update.channel_id
+            elif isinstance(update, (types.UpdateNewChannelMessage, types.UpdateEditChannelMessage)):
+                peer = getattr(update.message, "peer_id", None)
+                if isinstance(peer, types.PeerChannel):
+                    channel_id = peer.channel_id
+                    is_post = True
+            if channel_id is None:
+                return
+
+            marked = str(utils.get_peer_id(types.PeerChannel(channel_id)))
+            channels = [c for c in self._bot_known_channels() if c["id"] != marked]
+            if is_post and len(channels) != len(self._bot_known_channels()):
+                return  # already known; don't look it up again for every post
+            if not removed:
+                try:
+                    ent = await self.client.get_entity(types.PeerChannel(channel_id))
+                except Exception:
+                    ent = None  # no longer a member
+                if ent is not None and _can_post(ent):
+                    channels.append(
+                        {
+                            "id": marked,
+                            "title": getattr(ent, "title", None) or marked,
+                            "username": getattr(ent, "username", None) or "",
+                            "kind": "supergroup" if getattr(ent, "megagroup", False) else "channel",
+                        }
+                    )
+            self._save_bot_known_channels(channels)
+        except Exception:
+            pass
 
     async def start_user_login(self, phone: str) -> dict[str, Any]:
         async with self._lock:
@@ -398,8 +499,8 @@ class TelegramRelay:
         if not self.client or not self._me:
             return []
         if self.is_bot:
-            # Telegram bots cannot enumerate dialogs; users enter @channel or -100... ID and verify it
-            return []
+            # Bots cannot list their chats; show the channels this bot has been made admin of
+            return self._bot_known_channels()
         if self._channels_cache and not refresh:
             return self._channels_cache
 
@@ -443,17 +544,32 @@ class TelegramRelay:
 
     async def resolve_target(self, target: str) -> tuple[Any, str]:
         """Resolve @username, -100... ID, or 'me' and return (input_entity, display_title)."""
-        assert self.client is not None, "Telegram client not connected"
-        t = target.strip()
+        if self.client is None or self._me is None:
+            raise ValueError("Telegram is not signed in. Connect the bot (or a user) in Settings first.")
+        t = normalize_target(target)
         if t == "me":
             if self.is_bot:
                 raise ValueError("Bots do not have 'Saved Messages'. Enter a @channel username or -100... channel ID.")
             return "me", "Saved Messages"
         try:
             ent_id = int(t)
-            ent = await self.client.get_entity(ent_id)
         except ValueError:
-            ent = await self.client.get_entity(t)
+            ent_id = None
+        try:
+            ent = await self.client.get_entity(ent_id if ent_id is not None else t)
+        except (errors.ChannelPrivateError, errors.ChannelInvalidError) as exc:
+            raise ValueError(
+                f"Can't reach {t}: add the {'bot' if self.is_bot else 'account'} to the channel as an admin first."
+            ) from exc
+        except (ValueError, errors.UsernameNotOccupiedError, errors.UsernameInvalidError) as exc:
+            raise ValueError(
+                f"Can't find {t}. Use the channel's @username, its -100... ID, or a post link copied from it."
+            ) from exc
+        if not _can_post(ent):
+            raise ValueError(
+                f"{getattr(ent, 'title', t)} found, but this {'bot' if self.is_bot else 'account'} "
+                "can't post there. Make it an admin with 'Post Messages'."
+            )
         title = getattr(ent, "title", None) or getattr(ent, "username", None) or str(t)
         return ent, str(title)
 
