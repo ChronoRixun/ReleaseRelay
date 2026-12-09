@@ -418,17 +418,28 @@ class TelegramRelay:
                 except Exception:
                     ent = None  # no longer a member
                 if ent is not None and _can_post(ent):
-                    channels.append(
-                        {
-                            "id": marked,
-                            "title": getattr(ent, "title", None) or marked,
-                            "username": getattr(ent, "username", None) or "",
-                            "kind": "supergroup" if getattr(ent, "megagroup", False) else "channel",
-                        }
-                    )
+                    channels.append(self._channel_entry(ent))
             self._save_bot_known_channels(channels)
         except Exception:
             pass
+
+    @staticmethod
+    def _channel_entry(ent: Any) -> dict[str, Any]:
+        marked = str(utils.get_peer_id(ent))
+        return {
+            "id": marked,
+            "title": getattr(ent, "title", None) or marked,
+            "username": getattr(ent, "username", None) or "",
+            "kind": "supergroup" if getattr(ent, "megagroup", False) else "channel",
+        }
+
+    def remember_bot_channel(self, ent: Any) -> None:
+        """Add a channel the bot was just verified to post in to the picker list."""
+        if not self.is_bot or not isinstance(ent, Channel):
+            return
+        entry = self._channel_entry(ent)
+        channels = [c for c in self._bot_known_channels() if c["id"] != entry["id"]]
+        self._save_bot_known_channels(channels + [entry])
 
     async def start_user_login(self, phone: str) -> dict[str, Any]:
         async with self._lock:

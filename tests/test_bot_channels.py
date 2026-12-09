@@ -110,6 +110,15 @@ def test_known_channels_belong_to_one_bot():
     asyncio.run(_run())
 
 
+def test_verified_channel_is_remembered_for_picker():
+    tg = _bot_relay({})
+    tg.remember_bot_channel(_channel(1234567890, "Testing", post=True))
+    tg.remember_bot_channel(_channel(1234567890, "Testing", post=True))
+    assert asyncio.run(tg.list_channels()) == [
+        {"id": "-1001234567890", "title": "Testing", "username": "", "kind": "channel"}
+    ]
+
+
 def test_resolve_target_rejects_channel_without_post_rights():
     async def _run():
         class Resolver(FakeClient):

@@ -186,6 +186,8 @@ async def verify_channel(payload: dict[str, str]) -> dict[str, Any]:
         ent, title = await tg.resolve_target(target)
         # Full ID (-100... for channels) so it can be stored and resolved again later
         ent_id = "me" if ent == "me" else str(get_peer_id(ent))
+        if ent != "me":
+            tg.remember_bot_channel(ent)
         return {"ok": True, "target": normalize_target(target), "resolved_id": ent_id, "title": title}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
