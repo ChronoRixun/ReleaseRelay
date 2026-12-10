@@ -44,6 +44,20 @@ def _port_free(host: str, port: int) -> bool:
     return True
 
 
+def _set_console_title(title: str) -> None:
+    """Name the console window/tab (shown in the Windows Terminal tab bar)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            ctypes.windll.kernel32.SetConsoleTitleW(title)
+        except Exception:
+            pass
+    elif sys.stdout.isatty():
+        sys.stdout.write(f"\33]0;{title}\a")
+        sys.stdout.flush()
+
+
 def main() -> None:
     host = os.environ.get("RELEASERELAY_HOST", "127.0.0.1")
     port = int(os.environ.get("RELEASERELAY_PORT", "8745"))
@@ -71,6 +85,7 @@ def main() -> None:
         sys.exit(1)
 
     url_file.write_text(url, encoding="utf-8")
+    _set_console_title(f"ReleaseRelay :{port}")
 
     if open_browser:
         def _open() -> None:
